@@ -1,4 +1,4 @@
-# Concepts: study notes
+# Concepts
 
 Notes on the background behind residue, written while learning it.
 

@@ -11,6 +11,8 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 
 @dataclass(frozen=True)
 class TensorInfo:
@@ -53,3 +55,24 @@ def read_model(model_dir: Path) -> dict[str, TensorInfo]:
     for shard in sorted(Path(model_dir).glob("*.safetensors")):
         tensors.update(read_header(shard))
     return tensors
+
+
+def read_bits(t: TensorInfo) -> np.ndarray:
+    """Return the raw bit patterns of a BF16 tensor as a flat uint16 array.
+
+    Each element is a weight's 16 bits as an integer: 1.0 (0 01111111 0000000) is 16256.
+    numpy has no bfloat16 dtype, and bit-level operations (equality, XOR, ULP diff) only
+    need the patterns anyway.
+
+    The array is memory-mapped, not loaded. The OS reads pages from disk only as
+    they are accessed, so even multi-GB tensors cost no RAM up front.
+    """
+
+    # Other dtypes differ in size or bit layout, so their bytes read as uint16 would be meaningless.
+    if t.dtype != "BF16":
+        raise ValueError(f"{t.name}: expected BF16, got {t.dtype}")
+
+    # "<u2" = little-endian + unsigned 2-byte integer
+    return np.memmap(
+        t.file, dtype="<u2", mode="r", offset=t.offset, shape=(t.nbytes // 2,)
+    )
