@@ -1,4 +1,10 @@
-"""How many weights are bit-identical between a base and a fine-tuned model?"""
+"""Count the weights a fine-tune left unchanged bit-for-bit from its base model.
+
+A weight is identical when all 16 bits of its BF16 pattern match in both models. An identical
+weight does not need to be stored with the fine-tune, because it can be copied from the base.
+So the identical share is how much space skipping unchanged weights would save. The breakdown
+by tensor type and by layer shows whether they cluster, e.g. in whole tensors that could be skipped.
+"""
 
 import re
 import sys

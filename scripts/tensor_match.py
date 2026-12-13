@@ -1,4 +1,9 @@
-"""Check whether two models line up tensor-for-tensor (names, dtypes, shapes)."""
+"""Check that a base model and its fine-tune line up tensor for tensor.
+
+A fine-tuned weight can only be compared with the base weight at the same position if both
+tensors have the same name, shape and dtype. This lists the tensors found in only one model,
+and the tensors whose shape or dtype differ.
+"""
 
 import sys
 from collections import Counter
