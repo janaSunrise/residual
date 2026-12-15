@@ -13,6 +13,12 @@ Each coding can be decoded back to the exact fine-tuned bits:
 
 The decoder has the base, so it knows which table to use. The tables are pooled over the
 whole model, and their own size is not counted.
+
+A tensor the fine-tune left bit-identical is not coded at all: a flag per tensor says "copy it
+from the base", and that flag is not counted either. So the codings against the base are
+measured on the changed tensors only, then spread over all weights of the model. Without
+that, the unchanged tensors would fill the tables with d = 0 and hide what the changed
+tensors cost. raw has no base to copy from, so it covers every tensor.
 """
 
 import sys
@@ -28,7 +34,7 @@ def entropy(counts: np.ndarray) -> float:
     """Shannon entropy in bits of the distribution given by a count array of any shape."""
     c = counts[counts > 0].astype(np.float64)
     p = c / c.sum()
-    return float(-(p * np.log2(p)).sum())
+    return float((p * np.log2(1 / p)).sum())
 
 
 def conditional(joint: np.ndarray) -> float:
@@ -68,28 +74,43 @@ def main(base_dir: str, ft_dir: str) -> None:
     xor = np.zeros((256, SPAN), dtype=np.int64)
     ulp = np.zeros((256, BINS), dtype=np.int64)
 
+    unchanged_tensors = 0
     for name in shared:
         a, b = read_bits(base[name]), read_bits(ft[name])
-        e = exponent(a)
         raw += np.bincount(b, minlength=SPAN)
+        if np.array_equal(a, b):
+            unchanged_tensors += 1
+            continue
+        e = exponent(a)
         add_joint(xor, e, a ^ b)
         add_joint(ulp, e, ordered(b) - ordered(a) + (SPAN - 1))
 
+    total = int(raw.sum())
+    changed = int(ulp.sum())
+    share = changed / total
+
+    print(f"compared:    {len(shared)} tensors, {total:,} weights (BF16, same name and shape)")
+    print(f"skipped:     {len(skipped)} tensors" + (f": {', '.join(skipped)}" if skipped else ""))
+    print(f"unchanged:   {unchanged_tensors} tensors, {total - changed:,} weights ({1 - share:.2%}), copied from the base")
+
+    h_raw = entropy(raw)
+    print(f"\nWithout the base (raw): {h_raw:.3f} bits/weight, best ratio {16 / h_raw:.2f}x")
+
     # Summing over the exponent rows gives the plain histograms.
     results = [
-        ("raw", entropy(raw)),
         ("XOR", entropy(xor.sum(axis=0))),
         ("XOR | exp", conditional(xor)),
         ("ULP", entropy(ulp.sum(axis=0))),
         ("ULP | exp", conditional(ulp)),
     ]
 
-    print(f"compared:    {len(shared)} tensors, {int(raw.sum()):,} weights (BF16, same name and shape)")
-    print(f"skipped:     {len(skipped)} tensors" + (f": {', '.join(skipped)}" if skipped else ""))
-
-    print(f"\n  {'coding':10s}  {'H (bits/weight)':>15s}  {'best ratio':>10s}")
+    # Bits over the whole model = bits per changed weight x the share of weights that are changed.
+    print("\nAgainst the base, H in bits/weight:")
+    print(f"  {'coding':10s}  {'changed tensors':>15s}  {'whole model':>11s}  {'best ratio':>10s}")
     for label, h in results:
-        print(f"  {label:10s}  {h:15.3f}  {16 / h:9.2f}x")
+        h_model = h * share
+        ratio = f"{16 / h_model:9.2f}x" if h_model else f"{'inf':>10s}"
+        print(f"  {label:10s}  {h:15.3f}  {h_model:11.3f}  {ratio}")
 
 
 if __name__ == "__main__":

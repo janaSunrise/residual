@@ -20,6 +20,7 @@ for spec in "$@"; do
   [ "$rev" = "$spec" ] && rev=main
   dest="models/${repo//\//__}"
   uv run hf download "$repo" --revision "$rev" --local-dir "$dest" \
-    --include "*.safetensors" --include "config.json" --include "*.safetensors.index.json"
+    --include "*.safetensors" --include "config.json" --include "*.safetensors.index.json" \
+    --include "adapter_config.json"
   echo "$repo@$rev -> $dest"
 done
