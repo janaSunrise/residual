@@ -19,6 +19,15 @@ flowchart LR
 - The ideal cost of a symbol is $\ell(s) = \log_2 \frac{1}{p(s)}$ bits. Averaged over the symbols, that is
   $H$. A real coder is measured by how close its average length $L$ gets to $H$.
 
+$H$ assumes the table matches the data. If the coder uses a table $q$ while the symbols follow $p$, each
+symbol costs $\log_2 \frac{1}{q(s)}$, and the average is the **cross-entropy**:
+
+```math
+\sum_s p(s) \log_2 \frac{1}{q(s)} = H(p) + D(p \,\|\, q)
+```
+
+$D(p \,\|\, q) \ge 0$ is the extra cost of the wrong table, and it is 0 only when $q = p$.
+
 ## 2. Prefix-free codes
 
 With variable-length codes, the decoder has to know where one codeword ends and the next begins.
@@ -144,3 +153,136 @@ common value in many exponent rows. ZipNN codes with Huffman, and zstd codes lit
 so both pay this loss on such data.
 
 Arithmetic coding and rANS remove the whole-bit limit: a symbol with $p = 0.9$ costs about $0.15$ bits.
+
+## 5. Arithmetic coding
+
+Arithmetic coding turns the whole message into one number. Each symbol owns a slice of $[0, 1)$ as wide
+as its probability. $c(s)$ is the total probability of the symbols ordered before $s$:
+
+| $d$ | $p$ | $c$ | slice |
+|---|---|---|---|
+| 0 | 0.8 | 0 | $[0, 0.8)$ |
+| +1 | 0.1 | 0.8 | $[0.8, 0.9)$ |
+| −1 | 0.1 | 0.9 | $[0.9, 1)$ |
+
+The encoder starts with $[0, 1)$. For each symbol it keeps only that symbol's slice of the current
+interval, with $w$ the width:
+
+```math
+\text{low} \leftarrow \text{low} + w \cdot c(s), \qquad w \leftarrow w \cdot p(s)
+```
+
+Message `0, 0, +1, 0`:
+
+| after | interval | $w$ |
+|---|---|---|
+| 0 | $[0, 0.8)$ | 0.8 |
+| 0 | $[0, 0.64)$ | 0.64 |
+| +1 | $[0.512, 0.576)$ | 0.064 |
+| 0 | $[0.512, 0.5632)$ | 0.0512 |
+
+The final width is the product of the probabilities, so pointing into the interval takes
+
+```math
+\log_2 \frac{1}{w} = \sum_i \log_2 \frac{1}{p(s_i)} \text{ bits}
+```
+
+which is the sum of the ideal costs, with no rounding per symbol. Here it is 4.29 bits.
+
+The output is the shortest binary fraction $x$ whose whole range $[x, x + 2^{-k})$ lies inside the
+interval, so the decoder can place it whatever bits follow. Here that is `10001`, which is $0.53125$ and covers
+$[0.53125, 0.5625)$. Ending the message costs at most 2 bits, once. On this 4-symbol message that hides the
+gain: 5 bits, the same as Huffman with lengths 1, 2, 2. Over many symbols it disappears: per symbol,
+$H = 0.922$ bits against $1.2$ for Huffman.
+
+The decoder repeats the slicing. $0.53125$ lies in the `0` slice of $[0, 1)$, then in the `0` slice of
+$[0, 0.8)$, and so on. It needs the message length, or an end symbol, to know when to stop.
+
+Real coders use fixed-width integers instead of exact fractions, and send out the leading bits as soon as
+both ends of the interval agree on them. The rounding costs very little. The price is speed: decoding needs
+a division for every symbol.
+
+## 6. rANS
+
+rANS (range asymmetric numeral systems) keeps the coded message in a single integer state $x$. The
+probabilities are rounded to integer frequencies $f(s)$ that sum to $M$, usually a power of two, with
+cumulative frequencies $c(s)$:
+
+```math
+\text{encode:} \quad x' = \left\lfloor \frac{x}{f(s)} \right\rfloor M + c(s) + \bigl(x \bmod f(s)\bigr)
+```
+
+```math
+\text{decode:} \quad r = x' \bmod M, \quad c(s) \le r < c(s) + f(s), \quad
+x = f(s) \left\lfloor \frac{x'}{M} \right\rfloor + r - c(s)
+```
+
+Encoding multiplies $x$ by about $M / f(s) = 1 / p(s)$, so $\log_2 x$ grows by about $\log_2 \frac{1}{p(s)}$
+bits. That is the ideal cost, and it can be fractional because $x$ carries the partial bits from one
+symbol to the next. Decoding finds the symbol from the remainder $r$, then undoes the encode step exactly.
+
+Decoding returns the last encoded symbol first, like a stack. So the encoder works through the message
+backwards.
+
+Example: $M = 8$, frequencies $6, 1, 1$ for `0, +1, −1` ($c = 0, 6, 7$), start state $x = 8$, message
+`0, 0, +1, 0`:
+
+| encode | $x$ | $\log_2(x/8)$ |
+|---|---|---|
+| `0` (4th) | 10 | 0.32 |
+| `+1` (3rd) | 86 | 3.43 |
+| `0` (2nd) | 114 | 3.83 |
+| `0` (1st) | 152 | 4.25 |
+
+| $x$ | $r = x \bmod 8$ | decoded | new $x$ |
+|---|---|---|---|
+| 152 | 0 | `0` | 114 |
+| 114 | 2 | `0` | 86 |
+| 86 | 6 | `+1` | 10 |
+| 10 | 2 | `0` | 8 |
+
+The state grew by 4.25 bits. The ideal cost with these frequencies is $3 \log_2 \frac{8}{6} + \log_2 8 = 4.245$.
+The decoder ends at the start state 8, which tells it the stream is finished.
+
+The frequencies only approximate the probabilities: $0.8$ is not a multiple of $1/8$, so `0` gets
+$6/8 = 0.75$, and `±1` get $1/8 = 0.125$. The cost per symbol is the cross-entropy (§1):
+
+```math
+0.8 \log_2 \frac{1}{0.75} + 0.1 \log_2 8 + 0.1 \log_2 8 = 0.332 + 0.3 + 0.3 = 0.932 \text{ bits}
+```
+
+against $H = 0.922$, so the rounding costs $D = 0.010$ bits per symbol. A larger $M$ makes the gap smaller.
+
+**Renormalization.** Left alone, $x$ grows without bound. Real rANS keeps $x$ in a fixed range
+$[L, 256L)$, with $L$ a multiple of $M$, and moves whole bytes between $x$ and the stream:
+
+- encoder, before each symbol: while $x \ge 256 \cdot \frac{L}{M} \cdot f(s)$, write $x \bmod 256$ and set
+  $x \leftarrow \lfloor x / 256 \rfloor$;
+- decoder, after each symbol: while $x < L$, set $x \leftarrow 256 x + \text{next byte}$.
+
+The two loops mirror each other exactly. The encoder produces bytes in reverse, so it fills the stream
+from the back and the decoder reads it from the front. With $M$ a power of two, $x \bmod M$ and
+$\lfloor x / M \rfloor$ are a mask and a shift, so decoding needs no division.
+
+After the last symbol, the encoder writes its final state $x$ to the stream. It is written last, so it
+lands at the front, and the decoder reads it first to start from. With $L = 2^{23}$, $x < 2^{31}$ fits in
+4 bytes. This is a fixed cost per stream, which adds up over many small tensors.
+
+| | arithmetic coding | rANS |
+|---|---|---|
+| state | an interval | one integer |
+| order | first in, first out | last in, first out: encode backwards |
+| decoding a symbol | multiply and divide | multiply, shift, table lookup |
+| probabilities | any precision | integers summing to $M$ |
+| table per symbol | can change freely | can change freely |
+
+**For residue:**
+
+- The decoder knows a weight's base exponent before it decodes the weight's $d$, so it can use that
+  exponent's table. Switching tables costs nothing.
+- Every symbol in a table needs $f(s) \ge 1$, so a table has at most $M$ symbols, typically $2^{12}$ to
+  $2^{16}$. $d$ can take 131,071 values, most of them rare. Rare values have to share an entry, for example
+  an escape symbol followed by the raw value, or a bucket of $|d|$ followed by its low bits. How to split
+  them is still open.
+- A real coder ends up above $H$ by the cross-entropy of its rounded tables plus the size of the stored
+  tables.
