@@ -32,85 +32,88 @@ from residue.safetensors_header import read_bits, read_model
 
 def entropy(counts: np.ndarray) -> float:
     """Shannon entropy in bits of the distribution given by a count array of any shape."""
-    c = counts[counts > 0].astype(np.float64)
-    p = c / c.sum()
-    return float((p * np.log2(1 / p)).sum())
+    nonzero = counts[counts > 0].astype(np.float64)
+    probs = nonzero / nonzero.sum()
+    return float((probs * np.log2(1 / probs)).sum())
 
 
-def conditional(joint: np.ndarray) -> float:
+def conditional_entropy(counts_by_exp: np.ndarray) -> float:
     """H(value | exponent) for counts with one row per exponent.
 
     H(value | exp) = H(exp, value) - H(exp): the cost of both, minus the cost of the exponent,
     which the decoder already knows from the base.
     """
-    return entropy(joint) - entropy(joint.sum(axis=1))
+    return entropy(counts_by_exp) - entropy(counts_by_exp.sum(axis=1))
 
 
-def add_joint(joint: np.ndarray, e: np.ndarray, v: np.ndarray) -> None:
-    """Add 1 to joint[e, v] for each pair (e, v).
+def add_counts(counts_by_exp: np.ndarray, exps: np.ndarray, values: np.ndarray) -> None:
+    """Add 1 to counts_by_exp[exponent, value] for each weight.
 
     One bincount over a combined index is much faster than a loop. The index only covers the
     exponent rows this tensor uses, to keep the temporary array small.
     """
-    lo, hi = int(e.min()), int(e.max())
-    width = joint.shape[1]
-    key = (e.astype(np.int64) - lo) * width + v
-    joint[lo:hi + 1] += np.bincount(key, minlength=(hi - lo + 1) * width).reshape(-1, width)
+    low, high = int(exps.min()), int(exps.max())
+    width = counts_by_exp.shape[1]
+    index = (exps.astype(np.int64) - low) * width + values
+    rows = np.bincount(index, minlength=(high - low + 1) * width).reshape(-1, width)
+    counts_by_exp[low:high + 1] += rows
 
 
 def main(base_dir: str, ft_dir: str) -> None:
     base, ft = read_model(Path(base_dir)), read_model(Path(ft_dir))
     shared = [
-        n for n in base
-        if n in ft
-        and base[n].shape == ft[n].shape
-        and base[n].dtype == ft[n].dtype == "BF16"
+        name for name in base
+        if name in ft
+        and base[name].shape == ft[name].shape
+        and base[name].dtype == ft[name].dtype == "BF16"
     ]
     skipped = sorted((base.keys() | ft.keys()) - set(shared))
 
     # One row per base exponent. Rows that are never touched cost no memory, because the OS
     # only hands out zeroed pages when they are first written.
-    raw = np.zeros(SPAN, dtype=np.int64)
-    xor = np.zeros((256, SPAN), dtype=np.int64)
-    ulp = np.zeros((256, BINS), dtype=np.int64)
+    raw_counts = np.zeros(SPAN, dtype=np.int64)
+    xor_counts = np.zeros((256, SPAN), dtype=np.int64)
+    ulp_counts = np.zeros((256, BINS), dtype=np.int64)
 
     unchanged_tensors = 0
     for name in shared:
-        a, b = read_bits(base[name]), read_bits(ft[name])
-        raw += np.bincount(b, minlength=SPAN)
-        if np.array_equal(a, b):
+        base_bits, ft_bits = read_bits(base[name]), read_bits(ft[name])
+        raw_counts += np.bincount(ft_bits, minlength=SPAN)
+        if np.array_equal(base_bits, ft_bits):
             unchanged_tensors += 1
             continue
-        e = exponent(a)
-        add_joint(xor, e, a ^ b)
-        add_joint(ulp, e, ordered(b) - ordered(a) + (SPAN - 1))
 
-    total = int(raw.sum())
-    changed = int(ulp.sum())
-    share = changed / total
+        exps = exponent(base_bits)
+        add_counts(xor_counts, exps, base_bits ^ ft_bits)
+        add_counts(ulp_counts, exps, ordered(ft_bits) - ordered(base_bits) + (SPAN - 1))
 
-    print(f"compared:    {len(shared)} tensors, {total:,} weights (BF16, same name and shape)")
+    total_weights = int(raw_counts.sum())
+    changed_weights = int(ulp_counts.sum())
+    changed_share = changed_weights / total_weights
+
+    print(f"compared:    {len(shared)} tensors, {total_weights:,} weights (BF16, same name and shape)")
     print(f"skipped:     {len(skipped)} tensors" + (f": {', '.join(skipped)}" if skipped else ""))
-    print(f"unchanged:   {unchanged_tensors} tensors, {total - changed:,} weights ({1 - share:.2%}), copied from the base")
+    print(f"unchanged:   {unchanged_tensors} tensors, {total_weights - changed_weights:,} weights "
+          f"({1 - changed_share:.2%}), copied from the base")
 
-    h_raw = entropy(raw)
-    print(f"\nWithout the base (raw): {h_raw:.3f} bits/weight, best ratio {16 / h_raw:.2f}x")
+    raw_bits = entropy(raw_counts)
+    print(f"\nWithout the base (raw): {raw_bits:.3f} bits/weight, best ratio {16 / raw_bits:.2f}x")
 
     # Summing over the exponent rows gives the plain histograms.
-    results = [
-        ("XOR", entropy(xor.sum(axis=0))),
-        ("XOR | exp", conditional(xor)),
-        ("ULP", entropy(ulp.sum(axis=0))),
-        ("ULP | exp", conditional(ulp)),
+    codings = [
+        ("XOR", entropy(xor_counts.sum(axis=0))),
+        ("XOR | exp", conditional_entropy(xor_counts)),
+        ("ULP", entropy(ulp_counts.sum(axis=0))),
+        ("ULP | exp", conditional_entropy(ulp_counts)),
     ]
 
     # Bits over the whole model = bits per changed weight x the share of weights that are changed.
     print("\nAgainst the base, H in bits/weight:")
     print(f"  {'coding':10s}  {'changed tensors':>15s}  {'whole model':>11s}  {'best ratio':>10s}")
-    for label, h in results:
-        h_model = h * share
-        ratio = f"{16 / h_model:9.2f}x" if h_model else f"{'inf':>10s}"
-        print(f"  {label:10s}  {h:15.3f}  {h_model:11.3f}  {ratio}")
+    for coding, changed_bits in codings:
+        model_bits = changed_bits * changed_share
+        ratio = f"{16 / model_bits:9.2f}x" if model_bits else f"{'inf':>10s}"
+        print(f"  {coding:10s}  {changed_bits:15.3f}  {model_bits:11.3f}  {ratio}")
 
 
 if __name__ == "__main__":
