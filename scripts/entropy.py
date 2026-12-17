@@ -56,13 +56,14 @@ def add_counts(counts_by_exp: np.ndarray, exps: np.ndarray, values: np.ndarray) 
     width = counts_by_exp.shape[1]
     index = (exps.astype(np.int64) - low) * width + values
     rows = np.bincount(index, minlength=(high - low + 1) * width).reshape(-1, width)
-    counts_by_exp[low:high + 1] += rows
+    counts_by_exp[low : high + 1] += rows
 
 
 def main(base_dir: str, ft_dir: str) -> None:
     base, ft = read_model(Path(base_dir)), read_model(Path(ft_dir))
     shared = [
-        name for name in base
+        name
+        for name in base
         if name in ft
         and base[name].shape == ft[name].shape
         and base[name].dtype == ft[name].dtype == "BF16"
@@ -91,10 +92,14 @@ def main(base_dir: str, ft_dir: str) -> None:
     changed_weights = int(ulp_counts.sum())
     changed_share = changed_weights / total_weights
 
-    print(f"compared:    {len(shared)} tensors, {total_weights:,} weights (BF16, same name and shape)")
+    print(
+        f"compared:    {len(shared)} tensors, {total_weights:,} weights (BF16, same name and shape)"
+    )
     print(f"skipped:     {len(skipped)} tensors" + (f": {', '.join(skipped)}" if skipped else ""))
-    print(f"unchanged:   {unchanged_tensors} tensors, {total_weights - changed_weights:,} weights "
-          f"({1 - changed_share:.2%}), copied from the base")
+    print(
+        f"unchanged:   {unchanged_tensors} tensors, {total_weights - changed_weights:,} weights "
+        f"({1 - changed_share:.2%}), copied from the base"
+    )
 
     raw_bits = entropy(raw_counts)
     print(f"\nWithout the base (raw): {raw_bits:.3f} bits/weight, best ratio {16 / raw_bits:.2f}x")

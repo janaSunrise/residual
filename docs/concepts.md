@@ -12,7 +12,7 @@ x = (-1)^s \cdot 2^{\,e-127} \cdot \left(1 + \frac{m}{2^7}\right)
 
 - **Exponent** $e$: the coarse scale, i.e. which power of two.
 - **Mantissa** $m$: the position between that power of two and the next. 7 bits → only 128 steps per power of two.
-- **ULP** (unit in last place): the size of one step, $\mathrm{ulp}(x) = 2^{\,e-134}$. It scales with the exponent, so small weights have small ULPs.
+- **ULP** (unit in last place): the size of one step, $\mathrm{ulp}(x) = 2^{e-134}$. It scales with the exponent, so small weights have small ULPs.
 
 Useful fact: for two floats with the same sign, comparing their bit patterns as unsigned integers gives the same
 ordering as comparing the values. Neighbouring floats are neighbouring integers.
@@ -21,7 +21,7 @@ ordering as comparing the values. Neighbouring floats are neighbouring integers.
 
 Fine-tuning moves each weight by a small $\Delta$ relative to its size. In bf16 this usually means:
 - the sign and exponent stay the same, and only the low mantissa bits change;
-- many weights don't change at all. If $|\Delta| < \tfrac12\,\mathrm{ulp}(w)$, rounding back to bf16 erases the update.
+- many weights don't change at all. If $|\Delta| < \tfrac12 \mathrm{ulp}(w)$, rounding back to bf16 erases the update.
 
 So the information in a fine-tune is mostly *"which weights moved, and by how many steps"*.
 

@@ -73,6 +73,4 @@ def read_bits(t: TensorInfo) -> np.ndarray:
         raise ValueError(f"{t.name}: expected BF16, got {t.dtype}")
 
     # "<u2" = little-endian + unsigned 2-byte integer
-    return np.memmap(
-        t.file, dtype="<u2", mode="r", offset=t.offset, shape=(t.nbytes // 2,)
-    )
+    return np.memmap(t.file, dtype="<u2", mode="r", offset=t.offset, shape=(t.nbytes // 2,))

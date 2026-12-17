@@ -33,7 +33,11 @@ def main(base_dir: str, ft_dir: str) -> None:
     print(f"tensors:   base={len(base)}  ft={len(ft)}  shared={len(both)}")
     print(f"params:    base={params(base.values()):,}  ft={params(ft.values()):,}")
     print(f"bytes:     base={nbytes(base.values()):,}  ft={nbytes(ft.values()):,}")
-    print(f"dtypes:    base={dict(Counter(t.dtype for t in base.values()))}  ft={dict(Counter(t.dtype for t in ft.values()))}")
+
+    base_dtypes = dict(Counter(t.dtype for t in base.values()))
+    ft_dtypes = dict(Counter(t.dtype for t in ft.values()))
+
+    print(f"dtypes:    base={base_dtypes}  ft={ft_dtypes}")
     print(f"only in base: {only_base or 'none'}")
     print(f"only in ft:   {only_ft or 'none'}")
     print(f"shape/dtype mismatches: {len(mismatched)}")

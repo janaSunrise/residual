@@ -2,7 +2,8 @@
 
 import numpy as np
 
-# ordered() maps the 2^16 patterns onto -2^15 .. 2^15 - 1, so a distance d lies in -(2^16 - 1) .. 2^16 - 1.
+# ordered() maps the 2^16 patterns onto -2^15 .. 2^15 - 1,
+# so a distance d lies in -(2^16 - 1) .. 2^16 - 1.
 SPAN = 1 << 16
 BINS = 2 * SPAN - 1  # one histogram bin per possible d; bin i holds d = i - (SPAN - 1)
 
@@ -17,6 +18,11 @@ def ordered(bits: np.ndarray) -> np.ndarray:
     """
     x = bits.astype(np.int32)
     return np.where(x & 0x8000, -(x & 0x7FFF) - 1, x)
+
+
+def unordered(values: np.ndarray) -> np.ndarray:
+    """Inverse of ordered(): map the integers back to BF16 bit patterns."""
+    return np.where(values < 0, (-values - 1) | 0x8000, values).astype(np.uint16)
 
 
 def exponent(bits: np.ndarray) -> np.ndarray:

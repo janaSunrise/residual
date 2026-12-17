@@ -19,7 +19,10 @@ LAYER = re.compile(r"^model\.layers\.(\d+)\.")
 
 
 def kind(name: str) -> str:
-    """Tensor type without the layer index: 'model.layers.7.mlp.up_proj.weight' -> 'mlp.up_proj.weight'."""
+    """Tensor type without the layer index.
+
+    'model.layers.7.mlp.up_proj.weight' -> 'mlp.up_proj.weight'
+    """
     return LAYER.sub("", name)
 
 
@@ -30,7 +33,10 @@ def layer(name: str) -> int | None:
 
 
 def group(rows: dict[str, tuple[int, int]], key) -> dict:
-    """Sum (total, identical) over tensors that share key(name); tensors whose key is None are left out."""
+    """Sum (total, identical) over tensors that share key(name).
+
+    Tensors whose key is None are left out.
+    """
     out = defaultdict(lambda: [0, 0])
     for name, (n, s) in rows.items():
         k = key(name)
@@ -43,10 +49,9 @@ def group(rows: dict[str, tuple[int, int]], key) -> dict:
 def main(base_dir: str, ft_dir: str) -> None:
     base, ft = read_model(Path(base_dir)), read_model(Path(ft_dir))
     shared = [
-        n for n in base
-        if n in ft
-        and base[n].shape == ft[n].shape
-        and base[n].dtype == ft[n].dtype == "BF16"
+        n
+        for n in base
+        if n in ft and base[n].shape == ft[n].shape and base[n].dtype == ft[n].dtype == "BF16"
     ]
     skipped = sorted((base.keys() | ft.keys()) - set(shared))
 

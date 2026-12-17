@@ -61,9 +61,18 @@ def bitx_size(bitx_binary: str, base: np.ndarray, ft: np.ndarray, work_dir: Path
     base_file.write_bytes(base.tobytes())
     ft_file.write_bytes(ft.tobytes())
     subprocess.run(
-        [bitx_binary, base_file, ft_file, "--compress",
-         "--compressed-exp", exp_file, "--compressed-sm", sign_mantissa_file],
-        check=True, capture_output=True,
+        [
+            bitx_binary,
+            base_file,
+            ft_file,
+            "--compress",
+            "--compressed-exp",
+            exp_file,
+            "--compressed-sm",
+            sign_mantissa_file,
+        ],
+        check=True,
+        capture_output=True,
     )
     exp_compressed = exp_file.read_bytes()
     sign_mantissa_compressed = sign_mantissa_file.read_bytes()
@@ -87,7 +96,8 @@ def bitx_size(bitx_binary: str, base: np.ndarray, ft: np.ndarray, work_dir: Path
 def main(base_dir: str, ft_dir: str, bitx_binary: str | None = None) -> None:
     base, ft = read_model(Path(base_dir)), read_model(Path(ft_dir))
     shared = [
-        name for name in base
+        name
+        for name in base
         if name in ft
         and base[name].shape == ft[name].shape
         and base[name].dtype == ft[name].dtype == "BF16"
@@ -115,7 +125,9 @@ def main(base_dir: str, ft_dir: str, bitx_binary: str | None = None) -> None:
                 continue
             compressed_bytes["ZipNN delta"] += zipnn_delta_size(base_bits.tobytes(), ft_bytes)
             if bitx_binary:
-                compressed_bytes["BitX"] += bitx_size(bitx_binary, base_bits, ft_bits, Path(work_dir))
+                compressed_bytes["BitX"] += bitx_size(
+                    bitx_binary, base_bits, ft_bits, Path(work_dir)
+                )
     print(file=sys.stderr)
 
     print(f"compared:    {len(shared)} tensors, {total_bytes:,} bytes (BF16, same name and shape)")
@@ -126,8 +138,10 @@ def main(base_dir: str, ft_dir: str, bitx_binary: str | None = None) -> None:
     print(f"\n  {'tool':12s}  {'uses base':>9s}  {'compressed bytes':>16s}  {'ratio':>7s}")
     for tool in tools:
         size = compressed_bytes[tool]
-        print(f"  {tool:12s}  {'yes' if tool in ('ZipNN delta', 'BitX') else 'no':>9s}"
-              f"  {size:16,}  {total_bytes / size:6.2f}x")
+        print(
+            f"  {tool:12s}  {'yes' if tool in ('ZipNN delta', 'BitX') else 'no':>9s}"
+            f"  {size:16,}  {total_bytes / size:6.2f}x"
+        )
 
 
 if __name__ == "__main__":
