@@ -1,4 +1,4 @@
-# residue
+# residual
 
 Lossless delta codec for fine-tuned model weights.
 

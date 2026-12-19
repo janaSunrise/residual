@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from residue.safetensors_header import read_bits, read_model
+from residual.safetensors_header import read_bits, read_model
 
 LAYER = re.compile(r"^model\.layers\.(\d+)\.")
 

@@ -1,6 +1,6 @@
 # Concepts
 
-Notes on the background behind residue, written while learning it.
+Notes on the background behind residual, written while learning it.
 
 ## 1. bf16 layout
 

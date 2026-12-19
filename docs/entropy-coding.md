@@ -1,6 +1,6 @@
 # Entropy coding
 
-How a coder turns a probability table into bits. Background for the coder in residue.
+How a coder turns a probability table into bits. Background for the coder in residual.
 
 ## 1. Setup
 
@@ -277,7 +277,7 @@ lands at the front, and the decoder reads it first to start from. With $x_{\min}
 | probabilities | any precision | integers summing to $M$ |
 | table per symbol | can change freely | can change freely |
 
-**For residue:**
+**For residual:**
 
 - The decoder knows a weight's base exponent before it decodes the weight's $d$, so it can use that
   exponent's table. Switching tables costs nothing.

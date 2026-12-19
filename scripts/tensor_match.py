@@ -10,7 +10,7 @@ from collections import Counter
 from math import prod
 from pathlib import Path
 
-from residue.safetensors_header import read_model
+from residual.safetensors_header import read_model
 
 
 def main(base_dir: str, ft_dir: str) -> None:

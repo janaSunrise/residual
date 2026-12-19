@@ -15,8 +15,8 @@ from typing import Any
 import constriction
 import numpy as np
 
-from residue.bf16 import exponent, ordered, unordered
-from residue.safetensors_header import read_bits, read_model
+from residual.bf16 import exponent, ordered, unordered
+from residual.safetensors_header import read_bits, read_model
 
 LIMITS = (4, 16, 64, 256, 1024)
 

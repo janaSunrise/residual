@@ -26,8 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
-from residue.bf16 import BINS, SPAN, exponent, ordered
-from residue.safetensors_header import read_bits, read_model
+from residual.bf16 import BINS, SPAN, exponent, ordered
+from residual.safetensors_header import read_bits, read_model
 
 
 def entropy(counts: np.ndarray) -> float:

@@ -741,7 +741,7 @@ wheels = [
 ]
 
 [[package]]
-name = "residue"
+name = "residual"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

@@ -1,4 +1,4 @@
-"""Compress a fine-tune with existing lossless tools to create a baseline for residue.
+"""Compress a fine-tune with existing lossless tools to create a baseline for residual.
 
 Each tool runs on one tensor at a time. Sizes count tensor bytes only, not the header.
 Every result is decompressed and checked against the original.
@@ -26,7 +26,7 @@ import numpy as np
 import zstandard
 from zipnn import ZipNN
 
-from residue.safetensors_header import read_bits, read_model
+from residual.safetensors_header import read_bits, read_model
 
 
 def zstd_size(data: bytes, level: int) -> int:
