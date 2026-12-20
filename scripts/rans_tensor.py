@@ -4,8 +4,10 @@ Every table entry has to be stored, and most d values are rare. So only d with |
 their own symbol. Every other d is escaped, in one of two ways:
 
 - raw: one escape symbol, then the weight's fine-tuned 16 bits stored raw.
-- bucketed: a symbol for the sign of d and the bit length n of |d|, then the n - 1 bits of |d|
-  below its leading 1 stored raw. There are at most 2 * 16 such symbols, since |d| < 2^16.
+- bucketed: a symbol for the sign of d, the bit length n of |d|, and the top t of the n - 1
+  bits below its leading 1. The remaining bits are stored raw. There are at most
+  2 * 16 * 2^t such symbols, since |d| < 2^16. Small |d| are more common even inside a bucket,
+  so coding the top bits with rANS beats storing them raw, at the cost of bigger tables.
 
 A larger K means fewer escapes but bigger tables, so several K are tried.
 
@@ -24,6 +26,7 @@ from residual.bf16 import exponent, ordered, unordered
 from residual.safetensors_header import read_bits, read_model
 
 LIMITS = (4, 16, 64, 256, 1024)
+TOP_BITS = (None, 0, 1, 2, 3)  # None stores escapes as 16 raw bits
 
 # constriction is compiled and ships no type stubs, so type checkers can't see its classes.
 Categorical: Any = constriction.stream.model.Categorical  # type: ignore[attr-defined]
@@ -46,9 +49,11 @@ def bit_length(a: np.ndarray) -> np.ndarray:
 
 
 def code(
-    base_bits: np.ndarray, ft_bits: np.ndarray, limit: int, bucketed: bool
+    base_bits: np.ndarray, ft_bits: np.ndarray, limit: int, top: int | None
 ) -> dict[str, float]:
     """Encode with an escape for |d| > limit, decode, and check the round trip.
+
+    top is the number of low bits coded in the escape symbol, or None for raw escapes.
 
     Returns the number of escaped weights and the sizes in bits.
     """
@@ -58,16 +63,20 @@ def code(
     symbols = (dist + limit).astype(np.int32)
     is_escape = np.abs(dist) > limit
 
-    if bucketed:
+    if top is not None:
         # The smallest bucket an escape can fall in. It also holds some |d| <= limit,
         # which never use it, so its low bits are slightly wasted.
         smallest = int(bit_length(np.array([limit + 1]))[0])
         size = np.abs(dist[is_escape])
         length = bit_length(size)
-        symbols[is_escape] = first_escape + 2 * (length - smallest) + (dist[is_escape] < 0)
-        low = size - (1 << (length - 1))  # stored raw, length - 1 bits each
-        alphabet = first_escape + 2 * (16 - smallest + 1)
-        raw_bits = int((length - 1).sum())
+        coded = np.minimum(top, length - 1)  # a small bucket may have fewer than top low bits
+        rest_width = length - 1 - coded
+        low = size - (1 << (length - 1))
+        rest = low & ((1 << rest_width) - 1)  # stored raw, rest_width bits each
+        bucket = 2 * (length - smallest) + (dist[is_escape] < 0)
+        symbols[is_escape] = first_escape + (bucket << top) + (low >> rest_width)
+        alphabet = first_escape + (2 * (16 - smallest + 1) << top)
+        raw_bits = int(rest_width.sum())
     else:
         symbols[is_escape] = first_escape
         escaped = ft_bits[is_escape]
@@ -90,9 +99,12 @@ def code(
         in_row = exps == e
         decoded[in_row] = decoder.decode(model(tables[e]), int(in_row.sum()))
     was_escape = decoded >= first_escape
-    if bucketed:
-        bucket = decoded[was_escape] - first_escape
-        size = (1 << (smallest + bucket // 2 - 1)) + low
+    if top is not None:
+        index = decoded[was_escape] - first_escape
+        bucket, high = index >> top, index & ((1 << top) - 1)
+        length = smallest + bucket // 2
+        rest_width = length - 1 - np.minimum(top, length - 1)
+        size = (1 << (length - 1)) + (high << rest_width) + rest
         decoded_dist = decoded - limit
         decoded_dist[was_escape] = np.where(bucket % 2 == 1, -size, size)
         rebuilt = unordered(ordered(base_bits) + decoded_dist)
@@ -134,15 +146,15 @@ def main(base_dir: str, ft_dir: str, name: str) -> None:
         f" best ratio {16 * weights / bound:.2f}x"
     )
 
-    for bucketed in (False, True):
-        how = "bucket symbol + low bits" if bucketed else "16 raw bits"
+    for top in TOP_BITS:
+        how = "16 raw bits" if top is None else f"bucket symbol with top {top} low bits, rest raw"
         print(f"\n  escapes as {how}; bits/weight, every result decoded and checked bit for bit")
         print(
             f"  {'K':>5s} {'escaped':>8s} {'rANS':>7s} {'its H':>7s}"
             f" {'escapes':>8s} {'tables':>7s} {'total':>7s} {'ratio':>7s}"
         )
         for limit in LIMITS:
-            size = code(base_bits, ft_bits, limit, bucketed)
+            size = code(base_bits, ft_bits, limit, top)
             total = size["payload"] + size["raw escapes"] + size["tables"]
             print(
                 f"  {limit:5d} {size['escaped'] / weights:8.3%}"
