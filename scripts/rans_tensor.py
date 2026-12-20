@@ -11,8 +11,15 @@ their own symbol. Every other d is escaped, in one of two ways:
 
 A larger K means fewer escapes but bigger tables, so several K are tried.
 
-The tables are counts from the tensor itself, stored as 4 bytes each. Every result is decoded
-and checked against the fine-tuned bits.
+The tables are counts from the tensor itself. Stored exactly, a count takes 32 bits. The decoder
+only needs the same table as the encoder, not the exact counts, so each row can be rescaled to
+P bits per entry. Rounding makes the table slightly wrong, so rANS then pays the cross-entropy
+H + D instead of H. A smaller P means smaller tables but a larger D, and where they balance
+depends on the tensor: a peaked table needs more bits. So each tensor chooses its own P. The
+cost of every P from 1 to 16 is estimated from the counts alone, without encoding, and the
+cheapest is used. P itself is stored in 4 bits.
+
+Every result is decoded and checked against the fine-tuned bits.
 """
 
 import sys
@@ -27,6 +34,7 @@ from residual.safetensors_header import read_bits, read_model
 
 LIMITS = (4, 16, 64, 256, 1024)
 TOP_BITS = (None, 0, 1, 2, 3)  # None stores escapes as 16 raw bits
+TABLE_BITS = range(1, 17)  # the candidates for P
 
 # constriction is compiled and ships no type stubs, so type checkers can't see its classes.
 Categorical: Any = constriction.stream.model.Categorical  # type: ignore[attr-defined]
@@ -43,17 +51,39 @@ def model(counts: np.ndarray) -> Any:
     return Categorical((counts / counts.sum()).astype(np.float32), perfect=False)
 
 
+def quantize(counts: np.ndarray, bits: int) -> np.ndarray:
+    """Rescale counts so the largest is 2^bits - 1. A used symbol keeps at least 1."""
+    largest = (1 << bits) - 1
+    scaled = np.round(counts * largest / counts.max()).astype(np.int64)
+    return np.where(counts > 0, np.maximum(scaled, 1), 0)
+
+
+def estimate(counts: list[np.ndarray], bits: int) -> float:
+    """Bits to code the counts with their tables rescaled to P bits: cross-entropy plus tables."""
+    payload = 0.0
+    for row in counts:
+        table = quantize(row, bits).astype(np.float64)
+        used = row > 0
+        payload += float((row[used] * np.log2(table.sum() / table[used])).sum())
+    return payload + len(counts) * counts[0].size * bits
+
+
 def bit_length(a: np.ndarray) -> np.ndarray:
     """Number of bits in each positive integer. frexp gives a = m * 2^n with 0.5 <= m < 1."""
     return np.frexp(a)[1]
 
 
 def code(
-    base_bits: np.ndarray, ft_bits: np.ndarray, limit: int, top: int | None
+    base_bits: np.ndarray,
+    ft_bits: np.ndarray,
+    limit: int,
+    top: int | None,
+    choose_bits: bool,
 ) -> dict[str, float]:
     """Encode with an escape for |d| > limit, decode, and check the round trip.
 
     top is the number of low bits coded in the escape symbol, or None for raw escapes.
+    choose_bits picks the cheapest P for the rescaled tables; otherwise exact 32-bit counts.
 
     Returns the number of escaped weights and the sizes in bits.
     """
@@ -85,7 +115,13 @@ def code(
 
     # One table per exponent. The decoder knows each weight's exponent from the base.
     rows = np.unique(exps)
-    tables = {e: np.bincount(symbols[exps == e], minlength=alphabet) for e in rows}
+    counts = {e: np.bincount(symbols[exps == e], minlength=alphabet) for e in rows}
+    if choose_bits:
+        table_bits = min(TABLE_BITS, key=lambda b: estimate(list(counts.values()), b))
+        tables = {e: quantize(counts[e], table_bits) for e in rows}
+        header = 4  # P - 1 fits in 4 bits
+    else:
+        table_bits, tables, header = 32, counts, 0
 
     # rANS is a stack: encode the rows backwards so they decode in order.
     encoder = AnsCoder()
@@ -117,9 +153,11 @@ def code(
     return {
         "escaped": float(is_escape.sum()),
         "payload": compressed.nbytes * 8,
-        "ideal payload": sum(ideal_bits(t) for t in tables.values()),
+        "ideal payload": sum(ideal_bits(c) for c in counts.values()),
         "raw escapes": raw_bits,
-        "tables": len(rows) * alphabet * 32,
+        "tables": len(rows) * alphabet * table_bits + header,
+        "table bits": table_bits,
+        "estimate": estimate(list(counts.values()), table_bits) if choose_bits else 0.0,
     }
 
 
@@ -146,22 +184,52 @@ def main(base_dir: str, ft_dir: str, name: str) -> None:
         f" best ratio {16 * weights / bound:.2f}x"
     )
 
+    def total(size: dict[str, float]) -> float:
+        return size["payload"] + size["raw escapes"] + size["tables"]
+
+    results = {
+        (top, choose, limit): code(base_bits, ft_bits, limit, top, choose)
+        for top in TOP_BITS
+        for choose in (False, True)
+        for limit in LIMITS
+    }
+
+    print("\n  best total bits/weight, every result decoded and checked bit for bit")
+    print(f"  {'escapes':>16s} {'exact 32-bit tables':>22s} {'tables with chosen P':>24s}")
     for top in TOP_BITS:
-        how = "16 raw bits" if top is None else f"bucket symbol with top {top} low bits, rest raw"
-        print(f"\n  escapes as {how}; bits/weight, every result decoded and checked bit for bit")
+        how = "16 raw bits" if top is None else f"top {top} bits coded"
+        cells = ""
+        for choose in (False, True):
+            limit = min(LIMITS, key=lambda k: total(results[top, choose, k]))
+            size = results[top, choose, limit]
+            note = f"K {limit}, P {size['table bits']}" if choose else f"K {limit}"
+            cells += f"{total(size) / weights:.3f} ({note})".rjust(23 if not choose else 24)
+        print(f"  {how:>16s}{cells}")
+
+    # The choice of P relies on the estimate, so check it against the real encoded size.
+    gap = max(
+        abs(size["payload"] + size["tables"] - 4 - size["estimate"])
+        for (_, choose, _), size in results.items()
+        if choose
+    )
+    print(
+        f"\n  estimated vs real size with chosen P: at most {gap / weights:.4f} bits/weight apart"
+    )
+
+    best_top, _, _ = min(results, key=lambda key: total(results[key]))
+    print(f"\n  best: top {best_top} bits coded, chosen P")
+    print(
+        f"  {'K':>5s} {'P':>3s} {'escaped':>8s} {'rANS':>7s} {'its H':>7s}"
+        f" {'escapes':>8s} {'tables':>7s} {'total':>7s} {'ratio':>7s}"
+    )
+    for limit in LIMITS:
+        size = results[best_top, True, limit]
         print(
-            f"  {'K':>5s} {'escaped':>8s} {'rANS':>7s} {'its H':>7s}"
-            f" {'escapes':>8s} {'tables':>7s} {'total':>7s} {'ratio':>7s}"
+            f"  {limit:5d} {size['table bits']:3.0f} {size['escaped'] / weights:8.3%}"
+            f" {size['payload'] / weights:7.3f} {size['ideal payload'] / weights:7.3f}"
+            f" {size['raw escapes'] / weights:8.3f} {size['tables'] / weights:7.3f}"
+            f" {total(size) / weights:7.3f} {16 * weights / total(size):6.2f}x"
         )
-        for limit in LIMITS:
-            size = code(base_bits, ft_bits, limit, top)
-            total = size["payload"] + size["raw escapes"] + size["tables"]
-            print(
-                f"  {limit:5d} {size['escaped'] / weights:8.3%}"
-                f" {size['payload'] / weights:7.3f} {size['ideal payload'] / weights:7.3f}"
-                f" {size['raw escapes'] / weights:8.3f} {size['tables'] / weights:7.3f}"
-                f" {total / weights:7.3f} {16 * weights / total:6.2f}x"
-            )
 
 
 if __name__ == "__main__":
